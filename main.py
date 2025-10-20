@@ -6,31 +6,47 @@ from scipy.optimize import root_scalar
 mp.dps = 1000
 
 # Constants (mpf)
-e = mpf('1.602176634e-19')
-epsilon_0 = mpf('8.854187817e-12')
-k_B = mpf('1.380649e-23')
-hbar = mpf('1.054571817e-34')
-NA = mpf('6.02214076e23')
+e = mpf('1.602176634e-19')  # electron charge
+epsilon_0 = mpf('8.854187817e-12') # electric constant
+k_B = mpf('1.380649e-23') # Boltzmann constant
+hbar = mpf('1.054571817e-34') # Planck constant
+NA = mpf('6.02214076e23') # Avagadro's number
 m_D = mpf('2.014') * mpf('1.66053906660e-27')   # kg
 m_T = mpf('3.016') * mpf('1.66053906660e-27')   # kg
 R_gas = mpf('8.314462618')  # J/(mol·K)
 Tc = mpf('647.096')         # K
 Pc = mpf('22.064e6')        # Pa
 omega = mpf('0.344')        # Acentric factor
-V0 = mpf('50e6') * e # depth of nuclear potential well
+V0 = mpf('50e6') * e # example depth of nuclear potential -- change to fit known nuclear well
 R = mpf('1e-15')   # range of nuclear force
 
+# ------------------------------
+#
+#     TEMPERATURE FUNCTION
+#
+# ------------------------------
 def T(z, Td=mpf('275.15'), T0=mpf('293.15'), z0=mpf('10'), Tvent=mpf('700.15'), zv=mpf('4000'), sigma=mpf('100')):
     spread = sigma ** 2
     exp_term = Tvent * exp(-((mpf(z) - zv) ** 2) / (2 * spread))
     T_1 = Td + (T0 - Td) * exp(-(mpf(z) / z0))
     return T_1 + exp_term
 
+# ----------------------------
+#
+#       PRESSURE FUNCTION
+#
+# ----------------------------
 def p(z, B=mpf('6500'), n=mpf('1e5'), g=mpf('9.81'), rho_0=mpf('1027'), P0=mpf('1.01325e5')):
     term1 = (n - 1) / (n * B ** (1/n)) * rho_0 * g * mpf(z)
     term2 = (P0 + B) ** ((n - 1) / n)
     return (term1 + term2) ** (n / (n - 1))
 
+# ---------------------------------------
+#
+#     PENG-ROBINSON EOS TO CALCULATE
+#             NUMBER OF ATOMS
+#
+# ---------------------------------------
 def eos_residual_float(Vm_float, z_float):
     """
     EOS residual function that takes float inputs and returns float residual.
@@ -64,45 +80,48 @@ def eos_residual_float(Vm_float, z_float):
     except Exception:
         return 1e20  # On any error, return large residual
 
-def V(r, dz, fusion_pair):
-    r = mpf(r)
-    if r <= 0:
-        return mpf('1e50')
-    if fusion_pair == 'DT':
-        V_coulomb = (e**2) / (4 * pi * epsilon_0 * r) * exp(-r/dz)
-    else:
-        V_coulomb = (e**2) / (4 * pi * epsilon_0 * r) * exp(-r/dz)
+# ------------------------------------------------
+#
+#       NUCLEAR POTENTIAL FUNCTION
+#
+# ------------------------------------------------
 
-    V_nuclear = -V0 * exp(-r / R)
-    return V_coulomb + V_nuclear
+def V(r, lambda_D, fusion_pair, R=mpf('2e-15'), alpha = mpf('0.7e15')):
+  """
+  Calculates nuclear potential energy using the
+  standard Coulomb energy barrier and 
+  Woods-Saxon nuclear potential
+  """
+  r = mpf(r)
+  if r <= 0:
+    return mpf('1e50')
 
+  # Determine charges Z1 and Z2
+  if fusion_pair == 'DT':
+    Z1, Z2 = 1, 1  # Deuterium (1) and Tritium (1)
+  elif fusion_pair == 'DD':
+    Z1, Z2 = 1, 1
+  else:
+    Z1, Z2 = 1, 1  # Default
+
+  # Coulomb term with Debye screening
+  V_coulomb = (Z1 * Z2 * e**2) / (4 * pi * epsilon_0 * r) * exp(-r / lambda_D)
+
+  # Nuclear term with smooth Fermi function
+  V_nuclear = -V0 / (1 + exp((r - R) * alpha))
+
+  return V_coulomb + V_nuclear   
+
+# -----------------------------------
+# Classical turning points (fixed)
+# Integrates over the standard
+# atomic distance 12 fm to 15fm
+# ------------------------------------
 def r0(E, z, fusion):
-    dz = d(z, fusion)
-    def func(r): return V(r, dz, fusion) - E
-    try:
-        return findroot(func, (mpf('1e-16'), mpf('1e-11')), solver='brentq')
-    except Exception:
-        return mpf('1e-15')
-
+    return mpf('1e-15')  # 1 femtometer
 
 def r1(E, z, fusion):
-    dz = d(z, fusion)
-    r0_val = r0(E, z, fusion)
-    start_guess = max(r0_val * 1.1, mpf('1e-12'))
-    r_max = mpf('1e-10')
-
-    def func(r):
-        return V(r, dz, fusion) - E
-
-    try:
-        root = findroot(func, (start_guess, r_max), solver='brentq', verbose=False)
-        return root
-    except Exception:
-        if func(r_max) < 0:
-            return r_max
-        else:
-            return start_guess
-
+    return mpf('1e-12') 
 
 def find_bracket(func, start=1e-6, factor=2.0, max_iter=100):
     """
@@ -148,10 +167,10 @@ def n_of_z(z):
     except Exception as e:
         print(f"Warning: Could not solve EOS at depth {z} due to: {e}")
         return mpf('nan')
+
 def d(z, fusion, f=mpf('1.5e-5')):
 
-    # Set this flag to DEBYE if you want to use Debye screening length
-    # otherwise atomic spacing will be used to calculate screening effect
+    # Set this flag to DEBYE if you want to use Debye screening length,
     flag = ""
     flag = "DEBYE"
     n_atoms = n_of_z(z)
@@ -166,6 +185,11 @@ def d(z, fusion, f=mpf('1.5e-5')):
         spacing = (1 / (f * mpf('0.66667') * n_total) ** (1/3))
     else:
         spacing = sqrt((epsilon_0 * k_B * T(z)) / (n_total * e**2))
+
+    # checking for each
+    #spacing = sqrt((epsilon_0 * k_B * T(z)) / (n_total * e**2))
+    #print(f"Screening effect: {spacing}")
+    #print(f"N_atoms: {n_atoms}")
 
     return spacing
 
@@ -216,7 +240,7 @@ def run_fusion_case(fusion_pair, depth):
     return P
 
 results = []
-# Example usage:
+# Example usage to graph tunneling probability
 if __name__ == "__main__":
     for depth in [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000]:
         pp = run_fusion_case('DD', depth)
@@ -235,7 +259,7 @@ depths = [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000]  # depth
 probabilities = display_results
 
 # Create plot
-plt.figure(figsize=(12, 16))
+plt.figure(figsize=(8, 10))
 plt.plot(probabilities, depths, marker='x', color='black')
 
 # Reverse y-axis so depth increases downward
