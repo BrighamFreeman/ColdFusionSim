@@ -121,7 +121,7 @@ def r0(E, z, fusion):
     return mpf('1e-15')  # 1 femtometer
 
 def r1(E, z, fusion):
-    return mpf('1e-12') 
+    return mpf('1e-10') 
 
 def find_bracket(func, start=1e-6, factor=2.0, max_iter=100):
     """
